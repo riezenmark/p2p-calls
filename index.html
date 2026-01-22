@@ -108,13 +108,19 @@
   let localStream = null;
   let remoteStream = null;
 
-  const rtcConfig = {
-    iceServers: [
-      // STUN не видит медиатрафик, но помогает пробить NAT
-      { urls: "stun:stun.l.google.com:19302" },
-      { urls: "stun:global.stun.twilio.com:3478" },
-    ]
-  };
+const rtcConfig = {
+  iceServers: [
+    { urls: "stun:stun.l.google.com:19302" },
+    {
+      urls: [
+        "turn:195.58.51.80:3478?transport=udp",
+        "turn:195.58.51.80:3478?transport=tcp"
+      ],
+      username: "webrtc",
+      credential: "SuperSecretPassword"
+    }
+  ]
+};
 
   function setButtons(state) {
     btnStart.disabled = state !== "idle";
