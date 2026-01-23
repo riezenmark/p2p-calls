@@ -1,356 +1,632 @@
 <!doctype html>
 <html lang="ru">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>P2P WebRTC 1:1 (No signaling server)</title>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>P2P Call (Rooms + TURN)</title>
   <style>
-    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 16px; }
-    h1 { font-size: 18px; margin: 0 0 12px; }
-    .row { display: flex; gap: 12px; flex-wrap: wrap; }
-    video { width: 320px; max-width: 100%; background: #111; border-radius: 8px; }
-    textarea { width: 100%; min-height: 130px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-    button { padding: 10px 12px; border-radius: 10px; border: 1px solid #ccc; background: #f8f8f8; cursor: pointer; }
-    button:disabled { opacity: .5; cursor: not-allowed; }
-    .card { border: 1px solid #e0e0e0; border-radius: 12px; padding: 12px; margin: 12px 0; }
-    .hint { color: #444; font-size: 13px; line-height: 1.35; }
-    .status { font-size: 13px; white-space: pre-wrap; background: #fafafa; padding: 8px; border-radius: 10px; border: 1px solid #eee; }
-    .small { font-size: 12px; color: #555; }
-    .danger { color: #a00; }
+    body { font-family: system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif; margin: 16px; }
+    .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+    video { width: 360px; max-width: 100%; background:#111; border-radius: 12px; }
+    button, input { padding: 10px 12px; border-radius: 12px; border: 1px solid #ccc; background:#f7f7f7; }
+    button { cursor:pointer; }
+    button:disabled { opacity:.5; cursor:not-allowed; }
+    .card { border:1px solid #e5e5e5; border-radius: 16px; padding: 12px; margin: 12px 0; }
+    .status { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px;
+              white-space: pre-wrap; background:#fafafa; border:1px solid #eee; padding:10px; border-radius: 12px; }
+    .pill { font-size: 12px; padding: 4px 8px; border: 1px solid #ddd; border-radius: 999px; background: #fff; }
+    .warn { color:#a00; }
   </style>
 </head>
 <body>
-  <h1>WebRTC 1:1 (P2P). Без signaling-сервера: обмен SDP вручную</h1>
+  <h2>P2P WebRTC 1:1 — комнаты, TURN fallback, авто-reconnect</h2>
+
+  <div class="card">
+    <div class="row">
+      <label class="pill">Room:
+        <input id="room" placeholder="room-id" style="width:220px"/>
+      </label>
+      <button id="btnNew">Новая комната</button>
+      <button id="btnCopy">Скопировать ссылку</button>
+      <span id="wsState" class="pill">WS: -</span>
+      <span id="connState" class="pill">RTC: -</span>
+      <span id="pathState" class="pill">Path: -</span>
+    </div>
+    <div style="margin-top:8px; font-size:13px;">
+      Открой ссылку на втором устройстве → соединится автоматически.
+    </div>
+  </div>
 
   <div class="card">
     <div class="row">
       <div>
-        <div class="small">Локальное видео</div>
+        <div style="font-size:12px;color:#555;">Local</div>
         <video id="localVideo" autoplay playsinline muted></video>
       </div>
       <div>
-        <div class="small">Удалённое видео</div>
+        <div style="font-size:12px;color:#555;">Remote</div>
         <video id="remoteVideo" autoplay playsinline></video>
       </div>
     </div>
 
-    <div style="margin-top: 10px;" class="row">
-      <button id="btnStart">1) Включить камеру/микрофон</button>
-      <button id="btnCreateOffer" disabled>2A) Создать Offer (инициатор)</button>
-      <button id="btnCreateAnswer" disabled>2B) Создать Answer (ответчик)</button>
-      <button id="btnHangup" disabled>Завершить</button>
+    <div class="row" style="margin-top:10px;">
+      <button id="btnStart">Включить медиа</button>
+      <button id="btnMic" disabled>🎤 Mute</button>
+      <button id="btnCam" disabled>🎥 Cam off</button>
+      <button id="btnSwitchCam" disabled>🔁 Switch cam</button>
+      <button id="btnScreen" disabled>🖥 Share screen</button>
+      <button id="btnFull" disabled>⛶ Fullscreen remote</button>
+      <button id="btnHangup" disabled>🔴 Hangup</button>
     </div>
 
-    <div style="margin-top: 10px;" class="hint">
-      <b>Роли:</b><br>
-      • Устройство A нажимает “Создать Offer” → копирует <i>Local SDP</i> → отправляет на B (в мессенджер/QR/как угодно).<br>
-      • Устройство B вставляет Offer в <i>Remote SDP</i> → нажимает “Принять Remote SDP” → “Создать Answer” → копирует <i>Local SDP</i> → отправляет на A.<br>
-      • Устройство A вставляет Answer в <i>Remote SDP</i> → “Принять Remote SDP”.<br>
-      <span class="danger">Если прямое соединение не устанавливается (CGNAT/файрвол): без TURN звонок может не подняться.</span>
+    <div id="log" class="status" style="margin-top:10px;">ready</div>
+    <div class="warn" style="margin-top:8px; font-size:12px;">
+      Screen share на мобильных может быть недоступен (зависит от браузера/ОС).
     </div>
-  </div>
-
-  <div class="card">
-    <div class="row" style="align-items:flex-end;">
-      <div style="flex:1; min-width: 320px;">
-        <div class="small"><b>Local SDP</b> (это ты отправляешь второму устройству)</div>
-        <textarea id="localSdp" readonly placeholder="Тут появится SDP после Offer/Answer..."></textarea>
-        <div class="row">
-          <button id="btnCopyLocal" disabled>Скопировать Local SDP</button>
-          <button id="btnClearLocal" disabled>Очистить Local SDP</button>
-        </div>
-      </div>
-      <div style="flex:1; min-width: 320px;">
-        <div class="small"><b>Remote SDP</b> (сюда вставляешь SDP от второго устройства)</div>
-        <textarea id="remoteSdp" placeholder="Вставь SDP (Offer или Answer) сюда..."></textarea>
-        <div class="row">
-          <button id="btnApplyRemote" disabled>Принять Remote SDP</button>
-          <button id="btnClearRemote" disabled>Очистить Remote SDP</button>
-        </div>
-      </div>
-    </div>
-    <div style="margin-top: 10px;" class="status" id="status">Статус: не начато</div>
   </div>
 
 <script>
 (() => {
-  // --- UI ---
+  // ====== CONFIG (заполни под себя) ======
+  // 1) WSS URL signaling-сервера (через reverse proxy с TLS)
+  const SIGNALING_WSS_BASE = "wss://call.rtccalls.ru/ws";
+
+  // 2) TURN (твой VPS)
+  const TURN = {
+    urls: [
+      "turn:195.58.51.80:3478?transport=udp",
+      "turn:195.58.51.80:3478?transport=tcp"
+    ],
+    username: "webrtc",
+    credential: "SuperSecretPassword"
+  };
+
+  // Optional STUN (можно оставить)
+  const STUN = { urls: "stun:stun.l.google.com:19302" };
+
+  // ====== UI ======
   const $ = (id) => document.getElementById(id);
+  const roomEl = $("room");
+  const btnNew = $("btnNew");
+  const btnCopy = $("btnCopy");
+  const wsState = $("wsState");
+  const connState = $("connState");
+  const pathState = $("pathState");
+  const logEl = $("log");
 
   const localVideo = $("localVideo");
   const remoteVideo = $("remoteVideo");
-
   const btnStart = $("btnStart");
-  const btnCreateOffer = $("btnCreateOffer");
-  const btnCreateAnswer = $("btnCreateAnswer");
+  const btnMic = $("btnMic");
+  const btnCam = $("btnCam");
+  const btnSwitchCam = $("btnSwitchCam");
+  const btnScreen = $("btnScreen");
+  const btnFull = $("btnFull");
   const btnHangup = $("btnHangup");
 
-  const localSdp = $("localSdp");
-  const remoteSdp = $("remoteSdp");
-
-  const btnApplyRemote = $("btnApplyRemote");
-  const btnCopyLocal = $("btnCopyLocal");
-  const btnClearLocal = $("btnClearLocal");
-  const btnClearRemote = $("btnClearRemote");
-
-  const status = $("status");
-
   function log(line) {
-    status.textContent = `${status.textContent}\n${line}`;
-    status.scrollTop = status.scrollHeight;
+    logEl.textContent += "\n" + line;
+    logEl.scrollTop = logEl.scrollHeight;
   }
-  function setStatus(header) {
-    status.textContent = `Статус: ${header}`;
+  function setLogHeader(line) {
+    logEl.textContent = line;
   }
 
-  // --- WebRTC ---
+  // ====== helpers ======
+  function randomRoom() {
+    // 16 bytes => 32 hex chars
+    const a = new Uint8Array(16);
+    crypto.getRandomValues(a);
+    return Array.from(a).map(x => x.toString(16).padStart(2,"0")).join("");
+  }
+  function getRoomFromHash() {
+    const m = location.hash.match(/room=([a-z0-9]+)/i);
+    return m ? m[1] : "";
+  }
+  function setRoomInHash(room) {
+    history.replaceState(null, "", `#room=${room}`);
+  }
+  async function copyText(t) {
+    try { await navigator.clipboard.writeText(t); return true; } catch { return false; }
+  }
+
+  // ====== WebRTC state ======
+  let ws = null;
   let pc = null;
+
   let localStream = null;
   let remoteStream = null;
 
-const rtcConfig = {
-  iceServers: [
-    { urls: "stun:stun.l.google.com:19302" },
-    {
-      urls: [
-        "turn:195.58.51.80:3478?transport=udp",
-        "turn:195.58.51.80:3478?transport=tcp"
-      ],
-      username: "webrtc",
-      credential: "SuperSecretPassword"
-    }
-  ]
-};
+  let micEnabled = true;
+  let camEnabled = true;
 
-  function setButtons(state) {
-    btnStart.disabled = state !== "idle";
-    btnCreateOffer.disabled = !(state === "ready");
-    btnCreateAnswer.disabled = !(state === "ready" || state === "have-remote-offer");
-    btnApplyRemote.disabled = !(state === "ready" || state === "have-local-offer" || state === "have-local-answer");
-    btnHangup.disabled = (state === "idle");
+  let currentFacingMode = "user"; // "user" | "environment"
+  let screenStream = null;
+  let senderVideo = null;
 
-    btnCopyLocal.disabled = !localSdp.value;
-    btnClearLocal.disabled = !localSdp.value;
-    btnClearRemote.disabled = !remoteSdp.value;
+  // Perfect negotiation pattern flags
+  let makingOffer = false;
+  let ignoreOffer = false;
+  const polite = true; // both can be polite for 1:1; works ok with glare-handling
+
+  function rtcConfig() {
+    return {
+      iceServers: [STUN, TURN],
+      // For privacy: don't force relay-only unless you want all media via TURN:
+      // iceTransportPolicy: "all"
+    };
   }
 
-  function ensurePc() {
+  function setWSLabel(state) { wsState.textContent = `WS: ${state}`; }
+  function setRTCLabel(state) { connState.textContent = `RTC: ${state}`; }
+  function setPathLabel(state) { pathState.textContent = `Path: ${state}`; }
+
+  function enableControls(on) {
+    btnMic.disabled = !on;
+    btnCam.disabled = !on;
+    btnSwitchCam.disabled = !on;
+    btnScreen.disabled = !on;
+    btnFull.disabled = !on;
+    btnHangup.disabled = !on;
+  }
+
+  function ensureStreams() {
+    if (!remoteStream) {
+      remoteStream = new MediaStream();
+      remoteVideo.srcObject = remoteStream;
+    }
+  }
+
+  function closePC(reason) {
+    if (!pc) return;
+    try { pc.ontrack = null; pc.onicecandidate = null; pc.onconnectionstatechange = null; } catch {}
+    try { pc.close(); } catch {}
+    pc = null;
+    setRTCLabel(reason || "-");
+    setPathLabel("-");
+  }
+
+  async function createPCIfNeeded() {
     if (pc) return pc;
 
-    pc = new RTCPeerConnection(rtcConfig);
+    ensureStreams();
+    pc = new RTCPeerConnection(rtcConfig());
 
-    remoteStream = new MediaStream();
-    remoteVideo.srcObject = remoteStream;
+    // add existing local tracks
+    if (localStream) {
+      for (const track of localStream.getTracks()) {
+        const sender = pc.addTrack(track, localStream);
+        if (track.kind === "video") senderVideo = sender;
+      }
+    }
 
     pc.ontrack = (ev) => {
       ev.streams[0].getTracks().forEach(t => remoteStream.addTrack(t));
-      log("Получен удалённый track.");
+      log("remote track");
+    };
+
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate) {
+        sendWS({ type: "ice", candidate: ev.candidate });
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      setRTCLabel(pc.connectionState);
+      log(`connectionState=${pc.connectionState}`);
+
+      if (pc.connectionState === "failed") {
+        // hard recovery
+        scheduleReconnect("failed");
+      }
     };
 
     pc.oniceconnectionstatechange = () => {
-      log(`ICE state: ${pc.iceConnectionState}`);
-    };
-    pc.onconnectionstatechange = () => {
-      log(`Conn state: ${pc.connectionState}`);
-    };
-    pc.onsignalingstatechange = () => {
-      log(`Signaling state: ${pc.signalingState}`);
-    };
-
-    // Важно: мы делаем "одним куском" — ждём ICE gathering complete
-    pc.onicegatheringstatechange = () => {
-      log(`ICE gathering: ${pc.iceGatheringState}`);
-      if (pc.iceGatheringState === "complete") {
-        if (pc.localDescription) {
-          localSdp.value = JSON.stringify(pc.localDescription);
-          btnCopyLocal.disabled = false;
-          btnClearLocal.disabled = false;
-          log("Local SDP готов (ICE complete). Скопируй и отправь.");
-        }
+      log(`iceConnectionState=${pc.iceConnectionState}`);
+      if (pc.iceConnectionState === "disconnected") {
+        // try ICE restart
+        scheduleIceRestart("disconnected");
+      } else if (pc.iceConnectionState === "failed") {
+        scheduleReconnect("ice failed");
       }
     };
+
+    pc.onnegotiationneeded = async () => {
+      try {
+        makingOffer = true;
+        await pc.setLocalDescription(await pc.createOffer());
+        sendWS({ type: "sdp", description: pc.localDescription });
+        log("sent offer");
+      } catch (e) {
+        log("negotiationneeded error: " + e.message);
+      } finally {
+        makingOffer = false;
+      }
+    };
+
+    // path stats (direct/relay)
+    startStatsLoop();
 
     return pc;
   }
 
+  // ====== Signaling ======
+  function wsUrl(room) {
+    const u = new URL(SIGNALING_WSS_BASE);
+    u.searchParams.set("room", room);
+    return u.toString();
+  }
+
+  function sendWS(obj) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(obj));
+    }
+  }
+
+  async function connectWS(room) {
+    if (ws) { try { ws.close(); } catch {} ws = null; }
+
+    setWSLabel("connecting");
+    setLogHeader("connecting...");
+    ws = new WebSocket(wsUrl(room));
+
+    ws.onopen = () => {
+      setWSLabel("open");
+      log("ws open");
+      // small ping to keep NAT happy (optional)
+      sendWS({ type: "ping", t: Date.now() });
+    };
+
+    ws.onclose = () => {
+      setWSLabel("closed");
+      log("ws closed");
+      // If WS dies, RTC may still continue; but reconnect WS for recovery
+      setTimeout(() => connectWS(room), 1500);
+    };
+
+    ws.onerror = () => {
+      setWSLabel("error");
+    };
+
+    ws.onmessage = async (ev) => {
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+
+      if (msg.type === "hello") {
+        log(`hello peers=${msg.peers}`);
+        return;
+      }
+      if (msg.type === "peer_joined") {
+        log("peer joined");
+        // ensure pc exists; negotiationneeded will trigger
+        await createPCIfNeeded();
+        return;
+      }
+      if (msg.type === "peer_left") {
+        log("peer left");
+        // keep local media on, but reset rtc
+        closePC("peer left");
+        return;
+      }
+      if (msg.type === "room_full") {
+        log("room full");
+        return;
+      }
+      if (msg.type === "hangup") {
+        log("remote hangup");
+        closePC("remote hangup");
+        return;
+      }
+
+      // WebRTC signaling:
+      if (msg.type === "sdp" && msg.description) {
+        await createPCIfNeeded();
+
+        const description = msg.description;
+        const offerCollision =
+          description.type === "offer" &&
+          (makingOffer || pc.signalingState !== "stable");
+
+        ignoreOffer = !polite && offerCollision;
+        if (ignoreOffer) {
+          log("ignored offer (collision)");
+          return;
+        }
+
+        try {
+          await pc.setRemoteDescription(description);
+          log(`setRemoteDescription(${description.type})`);
+
+          if (description.type === "offer") {
+            await pc.setLocalDescription(await pc.createAnswer());
+            sendWS({ type: "sdp", description: pc.localDescription });
+            log("sent answer");
+          }
+        } catch (e) {
+          log("sdp error: " + e.message);
+        }
+        return;
+      }
+
+      if (msg.type === "ice" && msg.candidate) {
+        try {
+          await pc?.addIceCandidate(msg.candidate);
+        } catch (e) {
+          if (!ignoreOffer) log("addIceCandidate error: " + e.message);
+        }
+        return;
+      }
+
+      if (msg.type === "restart_ice") {
+        log("remote requested ICE restart");
+        scheduleIceRestart("remote request");
+        return;
+      }
+    };
+  }
+
+  // ====== Media controls ======
   async function startMedia() {
-    setStatus("запрашиваем доступ к камере/микрофону...");
-    // На телефоне часто удобнее "user" (фронталка). Можно поменять на "environment".
     localStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "user" },
-      audio: true,
+      video: { facingMode: currentFacingMode },
+      audio: true
     });
+
     localVideo.srcObject = localStream;
 
-    ensurePc();
-    localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+    // Apply toggles
+    for (const t of localStream.getAudioTracks()) t.enabled = micEnabled;
+    for (const t of localStream.getVideoTracks()) t.enabled = camEnabled;
 
-    setStatus("медиа включено, готово к offer/answer");
-    setButtons("ready");
+    enableControls(true);
+    btnStart.disabled = true;
+
+    // create pc and attach tracks
+    await createPCIfNeeded();
+    log("media started");
   }
 
-  function waitIceComplete(pc, timeoutMs = 12000) {
-    return new Promise((resolve, reject) => {
-      if (pc.iceGatheringState === "complete") return resolve();
-      const t = setTimeout(() => {
-        pc.removeEventListener("icegatheringstatechange", onChange);
-        reject(new Error("ICE gathering timeout (возможно сеть/браузер не отдаёт complete вовремя)."));
-      }, timeoutMs);
-
-      function onChange() {
-        if (pc.iceGatheringState === "complete") {
-          clearTimeout(t);
-          pc.removeEventListener("icegatheringstatechange", onChange);
-          resolve();
-        }
-      }
-      pc.addEventListener("icegatheringstatechange", onChange);
-    });
+  function toggleMic() {
+    micEnabled = !micEnabled;
+    localStream?.getAudioTracks().forEach(t => t.enabled = micEnabled);
+    btnMic.textContent = micEnabled ? "🎤 Mute" : "🎤 Unmute";
   }
 
-  async function createOffer() {
-    ensurePc();
-    localSdp.value = "";
-    setStatus("создаём offer...");
-    const offer = await pc.createOffer({
-      offerToReceiveAudio: true,
-      offerToReceiveVideo: true,
-    });
-    await pc.setLocalDescription(offer);
+  function toggleCam() {
+    camEnabled = !camEnabled;
+    localStream?.getVideoTracks().forEach(t => t.enabled = camEnabled);
+    btnCam.textContent = camEnabled ? "🎥 Cam off" : "🎥 Cam on";
+  }
 
-    setStatus("offer создан, ждём ICE complete...");
-    setButtons("have-local-offer");
-    try {
-      await waitIceComplete(pc);
-      // localSdp заполнится в onicegatheringstatechange
-      setStatus("offer готов (можно отправлять)");
-    } catch (e) {
-      log("⚠ " + e.message);
-      // даже без complete иногда работает — всё равно отдадим то, что есть
-      if (pc.localDescription) localSdp.value = JSON.stringify(pc.localDescription);
-      setStatus("offer готов частично (ICE не завершился), попробуй всё равно");
+  async function switchCamera() {
+    // Re-acquire video track with other facingMode
+    currentFacingMode = (currentFacingMode === "user") ? "environment" : "user";
+    const newStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: currentFacingMode },
+      audio: false
+    });
+    const newVideoTrack = newStream.getVideoTracks()[0];
+
+    // keep enabled state
+    newVideoTrack.enabled = camEnabled;
+
+    // Replace in local stream
+    const oldTrack = localStream.getVideoTracks()[0];
+    localStream.removeTrack(oldTrack);
+    oldTrack.stop();
+    localStream.addTrack(newVideoTrack);
+    localVideo.srcObject = localStream;
+
+    // Replace sender track
+    if (senderVideo) {
+      await senderVideo.replaceTrack(newVideoTrack);
+      log("camera switched (replaceTrack)");
+    } else {
+      // fallback: recreate pc
+      scheduleReconnect("switch camera");
     }
-    setButtons("have-local-offer");
   }
 
-  async function applyRemote() {
-    ensurePc();
-    const text = remoteSdp.value.trim();
-    if (!text) return;
+  async function toggleScreenShare() {
+    if (screenStream) {
+      // stop screen share -> return to camera
+      const screenTrack = screenStream.getVideoTracks()[0];
+      screenTrack.stop();
+      screenStream = null;
 
-    let desc;
-    try {
-      desc = JSON.parse(text);
-    } catch {
-      alert("Remote SDP должен быть JSON (скопируй целиком).");
+      // restore camera track
+      const camStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: currentFacingMode },
+        audio: false
+      });
+      const camTrack = camStream.getVideoTracks()[0];
+      camTrack.enabled = camEnabled;
+
+      // swap in local stream
+      const old = localStream.getVideoTracks()[0];
+      localStream.removeTrack(old);
+      old.stop();
+      localStream.addTrack(camTrack);
+      localVideo.srcObject = localStream;
+
+      await senderVideo?.replaceTrack(camTrack);
+      btnScreen.textContent = "🖥 Share screen";
+      log("screen share stopped");
       return;
     }
 
-    setStatus(`применяем remote ${desc.type}...`);
-    await pc.setRemoteDescription(desc);
-    log(`Remote SDP применён: ${desc.type}`);
+    // start screen share (desktop usually)
+    screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    const screenTrack = screenStream.getVideoTracks()[0];
 
-    if (desc.type === "offer") {
-      setStatus("получен offer — теперь нажми 'Создать Answer'");
-      setButtons("have-remote-offer");
-    } else if (desc.type === "answer") {
-      setStatus("получен answer — соединение должно устанавливаться");
-      setButtons("connected-ish");
-      btnHangup.disabled = false;
-    } else {
-      setStatus("remote SDP применён");
-    }
+    // If user stops sharing from browser UI
+    screenTrack.onended = () => {
+      if (screenStream) toggleScreenShare().catch(()=>{});
+    };
+
+    // swap in local stream
+    const old = localStream.getVideoTracks()[0];
+    localStream.removeTrack(old);
+    old.stop();
+    localStream.addTrack(screenTrack);
+    localVideo.srcObject = localStream;
+
+    await senderVideo?.replaceTrack(screenTrack);
+    btnScreen.textContent = "🖥 Stop share";
+    log("screen share started");
   }
 
-  async function createAnswer() {
-    ensurePc();
-    localSdp.value = "";
-    setStatus("создаём answer...");
-    const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
-
-    setStatus("answer создан, ждём ICE complete...");
-    setButtons("have-local-answer");
-    try {
-      await waitIceComplete(pc);
-      setStatus("answer готов (можно отправлять)");
-    } catch (e) {
-      log("⚠ " + e.message);
-      if (pc.localDescription) localSdp.value = JSON.stringify(pc.localDescription);
-      setStatus("answer готов частично (ICE не завершился), попробуй всё равно");
-    }
-    setButtons("have-local-answer");
+  async function fullscreenRemote() {
+    try { await remoteVideo.requestFullscreen(); } catch {}
   }
 
   async function hangup() {
-    setStatus("завершаем...");
-    try {
-      if (pc) pc.close();
-    } catch {}
-    pc = null;
-
-    if (localStream) {
-      localStream.getTracks().forEach(t => t.stop());
-      localStream = null;
-    }
-
-    localVideo.srcObject = null;
-    remoteVideo.srcObject = null;
-
-    localSdp.value = "";
-    remoteSdp.value = "";
-    setStatus("не начато");
-    setButtons("idle");
+    sendWS({ type: "hangup" });
+    closePC("hangup");
   }
 
-  async function copyLocal() {
-    const text = localSdp.value.trim();
-    if (!text) return;
-    await navigator.clipboard.writeText(text);
-    log("Local SDP скопирован в буфер обмена.");
+  // ====== Reconnect logic ======
+  let iceRestartTimer = null;
+  let reconnectTimer = null;
+
+  function scheduleIceRestart(why) {
+    if (iceRestartTimer) return;
+    iceRestartTimer = setTimeout(async () => {
+      iceRestartTimer = null;
+      if (!pc) return;
+      try {
+        log(`ICE restart (${why})...`);
+        sendWS({ type: "restart_ice" });
+        await pc.setLocalDescription(await pc.createOffer({ iceRestart: true }));
+        sendWS({ type: "sdp", description: pc.localDescription });
+      } catch (e) {
+        log("ICE restart error: " + e.message);
+        scheduleReconnect("ice restart failed");
+      }
+    }, 800);
   }
 
-  // --- Wire UI ---
+  function scheduleReconnect(why) {
+    if (reconnectTimer) return;
+    reconnectTimer = setTimeout(async () => {
+      reconnectTimer = null;
+      log(`reconnect (${why})...`);
+      // hard reset peerconnection; signaling stays
+      closePC("reconnecting");
+      await createPCIfNeeded();
+      // negotiationneeded should fire once tracks are added;
+      // if not, force offer:
+      try {
+        makingOffer = true;
+        await pc.setLocalDescription(await pc.createOffer());
+        sendWS({ type: "sdp", description: pc.localDescription });
+        log("sent offer (reconnect)");
+      } catch (e) {
+        log("reconnect offer error: " + e.message);
+      } finally {
+        makingOffer = false;
+      }
+    }, 1200);
+  }
+
+  // ====== Stats (direct vs relay) ======
+  let statsLoopStarted = false;
+  function startStatsLoop() {
+    if (statsLoopStarted) return;
+    statsLoopStarted = true;
+
+    setInterval(async () => {
+      if (!pc || pc.connectionState !== "connected") return;
+      try {
+        const stats = await pc.getStats();
+        // Find selected candidate pair
+        let selectedPair = null;
+        let localCand = null;
+        let remoteCand = null;
+
+        stats.forEach(r => {
+          if (r.type === "transport" && r.selectedCandidatePairId) {
+            selectedPair = stats.get(r.selectedCandidatePairId);
+          }
+        });
+
+        if (!selectedPair) {
+          // older browsers: search nominated pair
+          stats.forEach(r => {
+            if (r.type === "candidate-pair" && r.nominated && r.state === "succeeded") selectedPair = r;
+          });
+        }
+
+        if (selectedPair) {
+          localCand = stats.get(selectedPair.localCandidateId);
+          remoteCand = stats.get(selectedPair.remoteCandidateId);
+        }
+
+        const path =
+          (localCand?.candidateType === "relay" || remoteCand?.candidateType === "relay")
+            ? "relay (TURN)"
+            : "direct";
+
+        setPathLabel("Path: " + path);
+      } catch {}
+    }, 2000);
+  }
+
+  // ====== Room UX ======
+  function initRoom() {
+    const fromHash = getRoomFromHash();
+    const initial = fromHash || randomRoom();
+    roomEl.value = initial;
+    setRoomInHash(initial);
+    return initial;
+  }
+
+  btnNew.onclick = () => {
+    const r = randomRoom();
+    roomEl.value = r;
+    setRoomInHash(r);
+    // reconnect ws
+    connectWS(r);
+  };
+
+  btnCopy.onclick = async () => {
+    const link = location.origin + location.pathname + "#room=" + roomEl.value;
+    const ok = await copyText(link);
+    log(ok ? "link copied" : "copy failed");
+  };
+
+  roomEl.onchange = () => {
+    const r = roomEl.value.trim();
+    if (!r) return;
+    setRoomInHash(r);
+    connectWS(r);
+  };
+
+  // ====== Buttons ======
   btnStart.onclick = async () => {
     try {
       await startMedia();
     } catch (e) {
-      setStatus("ошибка доступа к медиа");
-      alert("Не удалось получить доступ к камере/микрофону. Нужен HTTPS и разрешение.");
-      console.error(e);
+      alert("Не удалось включить камеру/микрофон. Нужен HTTPS и разрешение.");
+      log("media error: " + e.message);
     }
   };
 
-  btnCreateOffer.onclick = async () => {
-    try { await createOffer(); } catch (e) { alert(e.message); console.error(e); }
-  };
+  btnMic.onclick = toggleMic;
+  btnCam.onclick = toggleCam;
+  btnSwitchCam.onclick = async () => { try { await switchCamera(); } catch(e){ log(e.message);} };
+  btnScreen.onclick = async () => { try { await toggleScreenShare(); } catch(e){ log("screen error: " + e.message);} };
+  btnFull.onclick = fullscreenRemote;
+  btnHangup.onclick = hangup;
 
-  btnApplyRemote.onclick = async () => {
-    try { await applyRemote(); } catch (e) { alert(e.message); console.error(e); }
-  };
+  // ====== Boot ======
+  const room = initRoom();
+  setWSLabel("-");
+  setRTCLabel("-");
+  setPathLabel("-");
+  enableControls(false);
 
-  btnCreateAnswer.onclick = async () => {
-    try { await createAnswer(); } catch (e) { alert(e.message); console.error(e); }
-  };
-
-  btnHangup.onclick = async () => {
-    await hangup();
-  };
-
-  btnCopyLocal.onclick = async () => {
-    try { await copyLocal(); } catch { alert("Не получилось скопировать. Скопируй вручную."); }
-  };
-
-  btnClearLocal.onclick = () => { localSdp.value = ""; setButtons("ready"); };
-  btnClearRemote.onclick = () => { remoteSdp.value = ""; setButtons("ready"); };
-
-  remoteSdp.addEventListener("input", () => setButtons(btnStart.disabled ? "ready" : "ready"));
-  setButtons("idle");
-
-  // Safety hint
-  if (location.protocol !== "https:" && location.hostname !== "localhost") {
-    log("⚠ Подсказка: для камеры/микрофона обычно нужен HTTPS (или localhost).");
-  }
+  connectWS(room);
 })();
 </script>
 </body>
