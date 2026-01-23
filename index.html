@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>RTC Calls (Rooms v2)</title>
+  <title>RTC Calls (Rooms v2.2)</title>
   <style>
     body {
       font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
@@ -74,7 +74,7 @@
 </head>
 
 <body>
-  <h2>WebRTC 1:1 — комнаты + TURN + стабильный reconnection (v2)</h2>
+  <h2>WebRTC 1:1 — комнаты + TURN + стабильный reconnect (v2.2)</h2>
 
   <div class="card">
     <div class="row">
@@ -101,7 +101,8 @@
       </div>
       <div>
         <div style="font-size:12px;color:#555;">Remote</div>
-        <video id="remoteVideo" autoplay playsinline></video>
+        <!-- muted=true помогает автоплею на мобильных; звук можно включить позже отдельной кнопкой, если захочешь -->
+        <video id="remoteVideo" autoplay playsinline muted></video>
       </div>
     </div>
 
@@ -118,17 +119,14 @@
     <div id="log" class="status" style="margin-top:10px;">ready</div>
     <div class="warn" style="margin-top:8px; font-size:12px;">
       Screen share на мобильных может быть недоступен (зависит от браузера/ОС).<br />
-      Если сеть прыгает LTE↔Wi-Fi, возможна короткая пауза — reconnect/ICE-restart сделаем автоматически.
+      Если сеть прыгает LTE↔Wi-Fi, возможна короткая пауза — ICE-restart/reconnect делаем автоматически.
     </div>
   </div>
 
   <script>
     (() => {
       // ===================== CONFIG (замени под себя) =====================
-      // 1) WSS (через Caddy) — например: wss://call.rtccalls.ru/ws
-      const SIGNALING_WSS_BASE = "wss://call.rtccalls.ru/ws";
-
-      // 2) TURN (можно IP или домен)
+      const SIGNALING_WSS_BASE = "wss://call.rtccalls.ru/ws"; // <-- поменяй на свой
       const TURN = {
         urls: [
           "turn:195.58.51.80:3478?transport=udp",
@@ -137,7 +135,6 @@
         username: "webrtc",
         credential: "SuperSecretPassword"
       };
-
       const STUN = { urls: "stun:stun.l.google.com:19302" };
       // ===================================================================
 
@@ -169,6 +166,16 @@
       }
       function setLogHeader(line) { logEl.textContent = line; }
 
+      function setWS(s) { wsStateEl.textContent = "WS: " + s; }
+      function setRTC(s) { rtcStateEl.textContent = "RTC: " + s; }
+      function setICE(s) { iceStateEl.textContent = "ICE: " + s; }
+      function setPath(s) { pathStateEl.textContent = "Path: " + s; }
+
+      // Tap-to-play helper (mobile autoplay policies)
+      remoteVideo.addEventListener("click", async () => {
+        try { await remoteVideo.play(); } catch { }
+      });
+
       // Stable client id (no accounts)
       const clientId = localStorage.getItem("rtc_client_id") || (() => {
         const a = new Uint8Array(12);
@@ -177,11 +184,6 @@
         localStorage.setItem("rtc_client_id", id);
         return id;
       })();
-
-      function setWS(s) { wsStateEl.textContent = "WS: " + s; }
-      function setRTC(s) { rtcStateEl.textContent = "RTC: " + s; }
-      function setICE(s) { iceStateEl.textContent = "ICE: " + s; }
-      function setPath(s) { pathStateEl.textContent = "Path: " + s; }
 
       function randomRoom() {
         const a = new Uint8Array(16);
@@ -247,9 +249,7 @@
           scheduleWSReconnect();
         };
 
-        ws.onerror = () => {
-          setWS("error");
-        };
+        ws.onerror = () => setWS("error");
 
         ws.onmessage = async (ev) => {
           let msg;
@@ -262,13 +262,13 @@
       let pc = null;
 
       let localStream = null;
-      let remoteStream = null;
-
       let micEnabled = true;
       let camEnabled = true;
+
       let currentFacingMode = "user";
       let screenStream = null;
 
+      let senderAudio = null;
       let senderVideo = null;
 
       // perfect negotiation flags
@@ -291,16 +291,18 @@
       function rtcConfig() {
         return {
           iceServers: [STUN, TURN],
-          // If you want to force all traffic through TURN (privacy, stable):
+          // If you want "always via TURN" (stable + hides direct IP):
           // iceTransportPolicy: "relay",
         };
       }
 
-      function ensureStreams() {
-        if (!remoteStream) {
-          remoteStream = new MediaStream();
-          remoteVideo.srcObject = remoteStream;
-        }
+      function enableControls(on) {
+        btnMic.disabled = !on;
+        btnCam.disabled = !on;
+        btnSwitchCam.disabled = !on;
+        btnScreen.disabled = !on;
+        btnFull.disabled = !on;
+        btnHangup.disabled = !on;
       }
 
       function closePC(reason) {
@@ -308,6 +310,7 @@
         try { pc.ontrack = null; pc.onicecandidate = null; pc.onnegotiationneeded = null; } catch { }
         try { pc.close(); } catch { }
         pc = null;
+        senderAudio = null;
         senderVideo = null;
         setRTC(reason || "-");
         setICE("-");
@@ -317,19 +320,31 @@
       async function createPCIfNeeded() {
         if (pc) return pc;
 
-        ensureStreams();
         pc = new RTCPeerConnection(rtcConfig());
+
+        // Create stable transceivers up-front (stabilizes replaceTrack & renegotiation)
+        try {
+          pc.addTransceiver("audio", { direction: "sendrecv" });
+          pc.addTransceiver("video", { direction: "sendrecv" });
+        } catch {
+          // Some browsers may throw if called too early; fine.
+        }
 
         // Add local tracks if already started
         if (localStream) {
           for (const track of localStream.getTracks()) {
             const sender = pc.addTrack(track, localStream);
+            if (track.kind === "audio") senderAudio = sender;
             if (track.kind === "video") senderVideo = sender;
           }
         }
 
         pc.ontrack = async (ev) => {
-          ev.streams[0].getTracks().forEach(t => remoteStream.addTrack(t));
+          // MAIN FIX: do NOT addTrack into a shared stream. Just bind the remote stream as-is.
+          const stream = ev.streams && ev.streams[0];
+          if (stream && remoteVideo.srcObject !== stream) {
+            remoteVideo.srcObject = stream;
+          }
           try { await remoteVideo.play(); } catch { }
           log("remote track");
         };
@@ -352,6 +367,10 @@
         };
 
         pc.onnegotiationneeded = async () => {
+          // Guard to avoid negotiation storms
+          if (!ws || ws.readyState !== WebSocket.OPEN) return;
+          if (pc.signalingState !== "stable") return;
+
           try {
             makingOffer = true;
             await pc.setLocalDescription(await pc.createOffer());
@@ -379,7 +398,6 @@
         }
         if (msg.type === "peer_joined") {
           log("peer joined");
-          // cancel peer-left grace timer
           if (peerLeftTimer) { clearTimeout(peerLeftTimer); peerLeftTimer = null; }
           await createPCIfNeeded();
           return;
@@ -444,7 +462,7 @@
         }
       }
 
-      // ===================== RTC recovery (gentle then hard) =====================
+      // ===================== RTC recovery =====================
       let iceRestartTimer = null;
       let hardReconnectTimer = null;
 
@@ -477,8 +495,10 @@
           log("hard reconnect (" + why + ")...");
           closePC("reconnecting");
           await createPCIfNeeded();
-          // force offer if negotiation doesn't fire immediately
+
+          // force offer if negotiation doesn't fire
           try {
+            if (!ws || ws.readyState !== WebSocket.OPEN) return;
             makingOffer = true;
             await pc.setLocalDescription(await pc.createOffer());
             sendWS({ type: "sdp", description: pc.localDescription });
@@ -492,15 +512,6 @@
       }
 
       // ===================== Media controls =====================
-      function enableControls(on) {
-        btnMic.disabled = !on;
-        btnCam.disabled = !on;
-        btnSwitchCam.disabled = !on;
-        btnScreen.disabled = !on;
-        btnFull.disabled = !on;
-        btnHangup.disabled = !on;
-      }
-
       async function startMedia() {
         localStream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: currentFacingMode },
@@ -508,6 +519,7 @@
         });
 
         localVideo.srcObject = localStream;
+
         localStream.getAudioTracks().forEach(t => t.enabled = micEnabled);
         localStream.getVideoTracks().forEach(t => t.enabled = camEnabled);
 
@@ -531,34 +543,44 @@
       }
 
       async function switchCamera() {
+        if (!localStream) return;
+
         currentFacingMode = (currentFacingMode === "user") ? "environment" : "user";
-        const newStream = await navigator.mediaDevices.getUserMedia({
+
+        const tmp = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: currentFacingMode },
           audio: false
         });
-        const newVideoTrack = newStream.getVideoTracks()[0];
-        newVideoTrack.enabled = camEnabled;
+
+        const newTrack = tmp.getVideoTracks()[0];
+        newTrack.enabled = camEnabled;
 
         const oldTrack = localStream.getVideoTracks()[0];
+
+        // Replace sender first, then stop old track (more stable)
+        if (senderVideo) {
+          await senderVideo.replaceTrack(newTrack);
+        } else {
+          // fallback: locate sender by transceivers
+          const s = pc?.getSenders?.().find(x => x.track && x.track.kind === "video");
+          if (s) { senderVideo = s; await s.replaceTrack(newTrack); }
+        }
+
         localStream.removeTrack(oldTrack);
-        oldTrack.stop();
-        localStream.addTrack(newVideoTrack);
+        localStream.addTrack(newTrack);
         localVideo.srcObject = localStream;
 
-        if (senderVideo) {
-          await senderVideo.replaceTrack(newVideoTrack);
-          log("camera switched (replaceTrack)");
-        } else {
-          scheduleHardReconnect("no senderVideo");
-        }
+        oldTrack.stop();
+        log("camera switched");
       }
 
       async function toggleScreenShare() {
         if (!localStream) return;
 
         if (screenStream) {
-          const screenTrack = screenStream.getVideoTracks()[0];
-          screenTrack.stop();
+          // stop screen share -> restore camera
+          const st = screenStream.getVideoTracks()[0];
+          st.stop();
           screenStream = null;
 
           const camStream = await navigator.mediaDevices.getUserMedia({
@@ -568,13 +590,20 @@
           const camTrack = camStream.getVideoTracks()[0];
           camTrack.enabled = camEnabled;
 
-          const old = localStream.getVideoTracks()[0];
-          localStream.removeTrack(old);
-          old.stop();
+          const oldTrack = localStream.getVideoTracks()[0];
+
+          if (senderVideo) {
+            await senderVideo.replaceTrack(camTrack);
+          } else {
+            const s = pc?.getSenders?.().find(x => x.track && x.track.kind === "video");
+            if (s) { senderVideo = s; await s.replaceTrack(camTrack); }
+          }
+
+          localStream.removeTrack(oldTrack);
           localStream.addTrack(camTrack);
           localVideo.srcObject = localStream;
+          oldTrack.stop();
 
-          await senderVideo?.replaceTrack(camTrack);
           btnScreen.textContent = "🖥 Share screen";
           log("screen share stopped");
           return;
@@ -587,13 +616,20 @@
           if (screenStream) toggleScreenShare().catch(() => { });
         };
 
-        const old = localStream.getVideoTracks()[0];
-        localStream.removeTrack(old);
-        old.stop();
+        const oldTrack = localStream.getVideoTracks()[0];
+
+        if (senderVideo) {
+          await senderVideo.replaceTrack(screenTrack);
+        } else {
+          const s = pc?.getSenders?.().find(x => x.track && x.track.kind === "video");
+          if (s) { senderVideo = s; await s.replaceTrack(screenTrack); }
+        }
+
+        localStream.removeTrack(oldTrack);
         localStream.addTrack(screenTrack);
         localVideo.srcObject = localStream;
+        oldTrack.stop();
 
-        await senderVideo?.replaceTrack(screenTrack);
         btnScreen.textContent = "🖥 Stop share";
         log("screen share started");
       }
