@@ -108,6 +108,7 @@
 
     <div class="row" style="margin-top:10px;">
       <button id="btnStart">Включить медиа</button>
+      <button id="btnUnmute" disabled>🔈 Включить звук</button>
       <button id="btnMic" disabled>🎤 Mute</button>
       <button id="btnCam" disabled>🎥 Cam off</button>
       <button id="btnSwitchCam" disabled>🔁 Switch cam</button>
@@ -153,6 +154,7 @@
       const localVideo = $("localVideo");
       const remoteVideo = $("remoteVideo");
       const btnStart = $("btnStart");
+      const btnUnmute = $("btnUnmute");
       const btnMic = $("btnMic");
       const btnCam = $("btnCam");
       const btnSwitchCam = $("btnSwitchCam");
@@ -198,6 +200,26 @@
 
       async function copyText(t) {
         try { await navigator.clipboard.writeText(t); return true; } catch { return false; }
+      }
+
+      async function unmuteRemote() {
+        try {
+          remoteVideo.muted = false;
+          remoteVideo.volume = 1.0;
+          await remoteVideo.play();
+          btnUnmute.textContent = "🔇 Выключить звук";
+          btnUnmute.onclick = muteRemote;
+          log("remote audio unmuted");
+        } catch (e) {
+          log("unmute failed: " + e.message);
+        }
+      }
+
+      function muteRemote() {
+        remoteVideo.muted = true;
+        btnUnmute.textContent = "🔈 Включить звук";
+        btnUnmute.onclick = unmuteRemote;
+        log("remote audio muted");
       }
 
       // ===================== WebSocket with backoff =====================
@@ -298,6 +320,7 @@
 
       function enableControls(on) {
         btnMic.disabled = !on;
+        btnUnmute.disabled = !on;
         btnCam.disabled = !on;
         btnSwitchCam.disabled = !on;
         btnScreen.disabled = !on;
@@ -719,6 +742,7 @@
         }
       };
 
+      btnUnmute.onclick = unmuteRemote;
       btnMic.onclick = toggleMic;
       btnCam.onclick = toggleCam;
       btnSwitchCam.onclick = async () => { try { await switchCamera(); } catch (e) { log(e.message); } };
