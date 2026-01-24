@@ -892,10 +892,6 @@
 
       const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent);
 
-      remoteVideo.addEventListener("loadeddata", () => {
-        waiting.classList.add("waitingHidden");
-      });
-
       // ---- UI hide only by tap on stage (not on controls/topbar/modal)
       let uiHidden = false;
       let pipDragging = false;
@@ -1161,8 +1157,17 @@
 
         pc.ontrack = async (ev) => {
           const stream = ev.streams && ev.streams[0];
-          if (stream && remoteVideo.srcObject !== stream) remoteVideo.srcObject = stream;
-          try { await remoteVideo.play(); } catch { }
+
+          if (stream && remoteVideo.srcObject !== stream) {
+            remoteVideo.srcObject = stream;
+
+            // <<< ВАЖНО: скрываем ожидание сразу при появлении удалённого видео
+            waiting.classList.add("waitingHidden");
+          }
+
+          try {
+            await remoteVideo.play();
+          } catch { }
         };
 
         pc.onicecandidate = (ev) => { if (ev.candidate) sendWS({ type: "ice", candidate: ev.candidate }); };
