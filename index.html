@@ -1124,7 +1124,12 @@
         };
       }
 
+      let remoteStream = new MediaStream();
+
       function closePC(reason) {
+        remoteVideo.srcObject = null;
+        remoteStream = new MediaStream();
+
         if (!pc) return;
         try { pc.ontrack = null; pc.onicecandidate = null; pc.onnegotiationneeded = null; } catch { }
         try { pc.close(); } catch { }
@@ -1156,14 +1161,12 @@
         }
 
         pc.ontrack = async (ev) => {
-          const stream = ev.streams && ev.streams[0];
+          remoteStream.addTrack(ev.track);
 
-          if (stream && remoteVideo.srcObject !== stream) {
-            remoteVideo.srcObject = stream;
+          remoteVideo.srcObject = remoteStream;
 
-            // <<< ВАЖНО: скрываем ожидание сразу при появлении удалённого видео
-            waiting.classList.add("waitingHidden");
-          }
+          // скрываем ожидание при первом реальном треке
+          waiting.classList.add("waitingHidden");
 
           try {
             await remoteVideo.play();
@@ -1208,7 +1211,7 @@
         }
         if (msg.type === "peer_left") {
           waiting.classList.remove("waitingHidden");
-          
+
           if (peerLeftTimer) clearTimeout(peerLeftTimer);
           peerLeftTimer = setTimeout(() => {
             peerLeftTimer = null;
