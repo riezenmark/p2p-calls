@@ -1207,6 +1207,8 @@
           return;
         }
         if (msg.type === "peer_left") {
+          waiting.classList.remove("waitingHidden");
+          
           if (peerLeftTimer) clearTimeout(peerLeftTimer);
           peerLeftTimer = setTimeout(() => {
             peerLeftTimer = null;
@@ -1329,7 +1331,6 @@
 
         enableCallControls(true);
         setStartButtonLive();
-        waiting.classList.remove("waitingHidden");
       }
 
       async function replaceVideoTrack(newTrack) {
