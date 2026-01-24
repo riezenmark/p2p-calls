@@ -48,10 +48,12 @@
       position: fixed;
       inset: 0;
       width: 100vw;
-      height: 100vh;
+      height: 100dvh;
       overflow: hidden;
       background: linear-gradient(180deg, #090b11, #070a10 40%, #070a10);
       touch-action: manipulation;
+
+      padding-bottom: calc(env(safe-area-inset-bottom) + var(--android-nav-offset) + 16px);
     }
 
     video {
@@ -145,9 +147,8 @@
       position: absolute;
       left: max(10px, env(safe-area-inset-left));
       right: max(10px, env(safe-area-inset-right));
-
-      bottom: calc(12px + env(safe-area-inset-bottom) + var(--android-nav-offset));
-
+      bottom: 16px;
+      /* ВСЕГДА внутри stage padding */
       z-index: 40;
       display: flex;
       justify-content: center;
@@ -1659,8 +1660,11 @@
         if (!window.visualViewport) return;
 
         function updateInset() {
-          const diff = window.innerHeight - window.visualViewport.height;
-          const offset = diff > 0 ? diff : 0;
+          const vv = window.visualViewport;
+          const offset = Math.max(
+            0,
+            window.innerHeight - vv.height - vv.offsetTop
+          );
           document.documentElement.style.setProperty(
             "--android-nav-offset",
             offset + "px"
@@ -1669,6 +1673,7 @@
 
         updateInset();
         window.visualViewport.addEventListener("resize", updateInset);
+        window.visualViewport.addEventListener("scroll", updateInset);
       })();
     })();
   </script>
