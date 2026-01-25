@@ -1187,15 +1187,12 @@
         }
 
         pc.ontrack = async (ev) => {
+          if (ev.track.kind === "video") {
+            remoteStream.getVideoTracks().forEach(t => remoteStream.removeTrack(t));
+          }
           remoteStream.addTrack(ev.track);
           remoteVideo.srcObject = remoteStream;
-
-          // Прячем ожидание только когда пришёл video track
-          if (ev.track.kind === "video") {
-            // но финально скроется по событию playing/loadeddata
-            // (это просто подстраховка)
-            try { await remoteVideo.play(); } catch { }
-          }
+          try { await remoteVideo.play(); } catch { }
         };
 
         pc.onicecandidate = (ev) => { if (ev.candidate) sendWS({ type: "ice", candidate: ev.candidate }); };
@@ -1706,6 +1703,22 @@
         setRoomHash(room);
         connectWS(room);
       }
+
+      let audioUnlocked = false;
+
+      async function enableAudioNow() {
+        if (audioUnlocked) return;
+        audioUnlocked = true;
+
+        speakerEnabled = true;
+        remoteVideo.muted = false;
+
+        try { await remoteVideo.play(); } catch { }
+        btnSpeaker.classList.add("primary");
+        btnSpeaker.classList.remove("danger");
+      }
+
+      document.addEventListener("pointerdown", enableAudioNow, { once: true });
 
       // Initial UI states
       enableCallControls(false);
