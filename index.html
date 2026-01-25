@@ -1159,19 +1159,19 @@
       }
 
       let remoteStream = new MediaStream();
+      let remoteVideoTrack = null;
+      let remoteAudioTrack = null;
 
       function closePC(reason) {
+        // сбрасываем remote
+        try { remoteVideo.pause(); } catch { }
         remoteVideo.srcObject = null;
-        // если добавил remoteAudio
-        try { remoteAudio.srcObject = null; } catch { }
 
-        remoteVideoStream = new MediaStream();
-        remoteAudioStream = new MediaStream();
-        lastRemoteVideoTrack = null;
-        lastRemoteAudioTrack = null;
+        remoteStream = new MediaStream();
+        remoteVideoTrack = null;
+        remoteAudioTrack = null;
 
         showWaiting();
-        remoteStream = new MediaStream();
 
         if (!pc) return;
         try { pc.ontrack = null; pc.onicecandidate = null; pc.onnegotiationneeded = null; } catch { }
@@ -1184,6 +1184,7 @@
         setICEState("-");
         setPathState("-");
       }
+
 
       async function createPCIfNeeded() {
         if (pc) return pc;
@@ -1206,50 +1207,39 @@
         pc.ontrack = async (ev) => {
           const t = ev.track;
 
+          // держим в remoteStream максимум по одному треку каждого вида
           if (t.kind === "video") {
-            // заменить текущий video track
-            if (lastRemoteVideoTrack && lastRemoteVideoTrack !== t) {
-              remoteVideoStream.removeTrack(lastRemoteVideoTrack);
+            if (remoteVideoTrack && remoteVideoTrack !== t) {
+              remoteStream.removeTrack(remoteVideoTrack);
             }
-            lastRemoteVideoTrack = t;
+            remoteVideoTrack = t;
+            if (!remoteStream.getVideoTracks().includes(t)) remoteStream.addTrack(t);
 
-            // ВАЖНО: stream в video = только video track
-            if (!remoteVideo.srcObject || remoteVideo.srcObject !== remoteVideoStream) {
-              remoteVideo.srcObject = remoteVideoStream;
-            }
-            if (!remoteVideoStream.getVideoTracks().includes(t)) {
-              remoteVideoStream.addTrack(t);
-            }
-
-            // иногда на десктопе помогает принудительно дернуть play()
-            try { await remoteVideo.play(); } catch { }
-
-            // дополнительная страховка: если трек умер — показать waiting
+            // "ожидание" убираем именно по видео
+            hideWaiting();
             t.onended = () => showWaiting();
           }
 
           if (t.kind === "audio") {
-            if (lastRemoteAudioTrack && lastRemoteAudioTrack !== t) {
-              remoteAudioStream.removeTrack(lastRemoteAudioTrack);
+            if (remoteAudioTrack && remoteAudioTrack !== t) {
+              remoteStream.removeTrack(remoteAudioTrack);
             }
-            lastRemoteAudioTrack = t;
-
-            if (!remoteAudio.srcObject || remoteAudio.srcObject !== remoteAudioStream) {
-              remoteAudio.srcObject = remoteAudioStream;
-            }
-            if (!remoteAudioStream.getAudioTracks().includes(t)) {
-              remoteAudioStream.addTrack(t);
-            }
-
-            // синхронизация с твоим speakerEnabled
-            remoteAudio.muted = !speakerEnabled;
-            applySpeakerState();
-            try { await remoteAudio.play(); } catch { }
+            remoteAudioTrack = t;
+            if (!remoteStream.getAudioTracks().includes(t)) remoteStream.addTrack(t);
           }
 
-          // "Ожидание" убирать лучше только по факту video track:
-          if (t.kind === "video") hideWaiting();
+          // один раз (или при смене стрима) привязываем к video
+          if (remoteVideo.srcObject !== remoteStream) {
+            remoteVideo.srcObject = remoteStream;
+          }
+
+          // применяем актуальный mute/UI каждый раз, когда что-то приехало
+          applySpeakerState();
+
+          // пробуем стартануть воспроизведение
+          try { await remoteVideo.play(); } catch { }
         };
+
 
         pc.onicecandidate = (ev) => { if (ev.candidate) sendWS({ type: "ice", candidate: ev.candidate }); };
 
