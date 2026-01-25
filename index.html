@@ -759,6 +759,7 @@
 
         <button id="btnSpeaker" disabled title="Звук (удалённый)">🔊</button>
         <button id="btnPip" disabled title="Показать/скрыть миниатюру">🪟</button>
+        <button id="btnFull" disabled title="Полный экран (удалённое видео)">⛶</button>
 
         <div class="sep"></div>
 
@@ -878,6 +879,7 @@
       const btnScreen = $("btnScreen");
       const btnSpeaker = $("btnSpeaker");
       const btnPip = $("btnPip");
+      const btnFull = $("btnFull");
       const btnHangup = $("btnHangup");
 
       const modalBackdrop = $("modalBackdrop");
@@ -971,6 +973,7 @@
         btnScreen.disabled = !on;
         btnSpeaker.disabled = !on;
         btnPip.disabled = !on;
+        btnFull.disabled = !on;
         btnHangup.disabled = !on;
 
         if (on) {
@@ -1477,6 +1480,13 @@
         closePC("hangup");
       }
 
+      async function fullscreenRemote() {
+        try {
+          if (document.fullscreenElement) await document.exitFullscreen();
+          else await remoteVideo.requestFullscreen();
+        } catch { }
+      }
+
       async function fullscreenLocal() {
         try {
           if (document.fullscreenElement) {
@@ -1687,6 +1697,7 @@
         e.stopPropagation();
         fullscreenLocal();
       };
+      btnFull.onclick = fullscreenRemote;
       btnHangup.onclick = hangup;
 
       // ===================== Boot =====================
