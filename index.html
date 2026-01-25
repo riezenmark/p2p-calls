@@ -1114,6 +1114,22 @@
         };
       }
 
+      async function tryAutoplayWithSound() {
+        speakerEnabled = true;
+        remoteVideo.muted = false;
+        try {
+          await remoteVideo.play();
+          // получилось — оставляем
+          btnSpeaker.classList.add("primary");
+          btnSpeaker.classList.remove("danger");
+        } catch {
+          speakerEnabled = false;
+          remoteVideo.muted = true;
+          btnSpeaker.classList.remove("primary");
+          btnSpeaker.classList.add("danger");
+        }
+      }
+
       // ===================== WebRTC =====================
       let pc = null;
       let localStream = null;
@@ -1192,7 +1208,7 @@
           }
           remoteStream.addTrack(ev.track);
           remoteVideo.srcObject = remoteStream;
-          try { await remoteVideo.play(); } catch { }
+          tryAutoplayWithSound()
         };
 
         pc.onicecandidate = (ev) => { if (ev.candidate) sendWS({ type: "ice", candidate: ev.candidate }); };
@@ -1703,22 +1719,6 @@
         setRoomHash(room);
         connectWS(room);
       }
-
-      let audioUnlocked = false;
-
-      async function enableAudioNow() {
-        if (audioUnlocked) return;
-        audioUnlocked = true;
-
-        speakerEnabled = true;
-        remoteVideo.muted = false;
-
-        try { await remoteVideo.play(); } catch { }
-        btnSpeaker.classList.add("primary");
-        btnSpeaker.classList.remove("danger");
-      }
-
-      document.addEventListener("pointerdown", enableAudioNow, { once: true });
 
       // Initial UI states
       enableCallControls(false);
