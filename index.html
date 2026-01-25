@@ -892,6 +892,14 @@
       const btnRefreshDevices = $("btnRefreshDevices");
       const btnApplySettings = $("btnApplySettings");
 
+      function applySpeakerState() {
+        // Истина — speakerEnabled. Применяем в DOM и в UI каждый раз.
+        remoteVideo.muted = !speakerEnabled;
+
+        btnSpeaker.classList.toggle("primary", speakerEnabled);
+        btnSpeaker.classList.toggle("danger", !speakerEnabled);
+      }
+
       const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent);
 
       function showWaiting() {
@@ -911,8 +919,8 @@
       remoteVideo.addEventListener("stalled", showWaiting);
       remoteVideo.addEventListener("waiting", showWaiting);
       remoteVideo.addEventListener("pause", () => {
-        // иногда pause бывает при сворачивании — если хочешь, можешь убрать
-        showWaiting();
+        const hasLiveVideo = remoteVideo.srcObject?.getVideoTracks()?.some(t => t.readyState === "live");
+        if (!hasLiveVideo) showWaiting();
       });
       remoteVideo.addEventListener("emptied", showWaiting);
 
@@ -979,6 +987,7 @@
         if (on) {
           btnSpeaker.classList.toggle("primary", speakerEnabled);
           btnSpeaker.classList.toggle("danger", !speakerEnabled);
+          applySpeakerState();
         }
       }
 
@@ -1114,22 +1123,6 @@
         };
       }
 
-      async function tryAutoplayWithSound() {
-        speakerEnabled = true;
-        remoteVideo.muted = false;
-        try {
-          await remoteVideo.play();
-          // получилось — оставляем
-          btnSpeaker.classList.add("primary");
-          btnSpeaker.classList.remove("danger");
-        } catch {
-          speakerEnabled = false;
-          remoteVideo.muted = true;
-          btnSpeaker.classList.remove("primary");
-          btnSpeaker.classList.add("danger");
-        }
-      }
-
       // ===================== WebRTC =====================
       let pc = null;
       let localStream = null;
@@ -1169,6 +1162,14 @@
 
       function closePC(reason) {
         remoteVideo.srcObject = null;
+        // если добавил remoteAudio
+        try { remoteAudio.srcObject = null; } catch { }
+
+        remoteVideoStream = new MediaStream();
+        remoteAudioStream = new MediaStream();
+        lastRemoteVideoTrack = null;
+        lastRemoteAudioTrack = null;
+
         showWaiting();
         remoteStream = new MediaStream();
 
@@ -1203,12 +1204,51 @@
         }
 
         pc.ontrack = async (ev) => {
-          if (ev.track.kind === "video") {
-            remoteStream.getVideoTracks().forEach(t => remoteStream.removeTrack(t));
+          const t = ev.track;
+
+          if (t.kind === "video") {
+            // заменить текущий video track
+            if (lastRemoteVideoTrack && lastRemoteVideoTrack !== t) {
+              remoteVideoStream.removeTrack(lastRemoteVideoTrack);
+            }
+            lastRemoteVideoTrack = t;
+
+            // ВАЖНО: stream в video = только video track
+            if (!remoteVideo.srcObject || remoteVideo.srcObject !== remoteVideoStream) {
+              remoteVideo.srcObject = remoteVideoStream;
+            }
+            if (!remoteVideoStream.getVideoTracks().includes(t)) {
+              remoteVideoStream.addTrack(t);
+            }
+
+            // иногда на десктопе помогает принудительно дернуть play()
+            try { await remoteVideo.play(); } catch { }
+
+            // дополнительная страховка: если трек умер — показать waiting
+            t.onended = () => showWaiting();
           }
-          remoteStream.addTrack(ev.track);
-          remoteVideo.srcObject = remoteStream;
-          tryAutoplayWithSound()
+
+          if (t.kind === "audio") {
+            if (lastRemoteAudioTrack && lastRemoteAudioTrack !== t) {
+              remoteAudioStream.removeTrack(lastRemoteAudioTrack);
+            }
+            lastRemoteAudioTrack = t;
+
+            if (!remoteAudio.srcObject || remoteAudio.srcObject !== remoteAudioStream) {
+              remoteAudio.srcObject = remoteAudioStream;
+            }
+            if (!remoteAudioStream.getAudioTracks().includes(t)) {
+              remoteAudioStream.addTrack(t);
+            }
+
+            // синхронизация с твоим speakerEnabled
+            remoteAudio.muted = !speakerEnabled;
+            applySpeakerState();
+            try { await remoteAudio.play(); } catch { }
+          }
+
+          // "Ожидание" убирать лучше только по факту video track:
+          if (t.kind === "video") hideWaiting();
         };
 
         pc.onicecandidate = (ev) => { if (ev.candidate) sendWS({ type: "ice", candidate: ev.candidate }); };
@@ -1460,13 +1500,9 @@
 
       async function toggleSpeaker() {
         speakerEnabled = !speakerEnabled;
-        remoteVideo.muted = !speakerEnabled;
+        applySpeakerState();
 
-        try { await remoteVideo.play(); } catch { }
-
-        // ON => primary, OFF => danger (как mic/cam)
-        btnSpeaker.classList.toggle("primary", speakerEnabled);
-        btnSpeaker.classList.toggle("danger", !speakerEnabled);
+        try { await remoteVideo.play(); } catch { /* на мобилках может блокироваться */ }
 
         showToast(speakerEnabled ? "Звук включён" : "Звук выключен");
       }
@@ -1692,8 +1728,14 @@
 
       // ===================== Controls =====================
       btnStart.onclick = async () => {
-        try { await startMedia(); }
-        catch {
+        try {
+          await startMedia();
+
+          // сразу хотим звук
+          speakerEnabled = true;
+          applySpeakerState();
+          try { await remoteVideo.play(); } catch { }
+        } catch {
           alert("Не удалось включить камеру/микрофон. Проверь HTTPS и разрешения браузера.");
         }
       };
