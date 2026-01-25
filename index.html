@@ -892,6 +892,28 @@
 
       const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent);
 
+      function showWaiting() {
+        waiting.classList.remove("waitingHidden");
+      }
+
+      function hideWaiting() {
+        waiting.classList.add("waitingHidden");
+      }
+
+      remoteVideo.addEventListener("playing", hideWaiting);
+      remoteVideo.addEventListener("loadeddata", () => {
+        if (remoteVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) hideWaiting();
+      });
+
+      // Если видео пропало/поставлено на паузу/треки исчезли — покажем снова
+      remoteVideo.addEventListener("stalled", showWaiting);
+      remoteVideo.addEventListener("waiting", showWaiting);
+      remoteVideo.addEventListener("pause", () => {
+        // иногда pause бывает при сворачивании — если хочешь, можешь убрать
+        showWaiting();
+      });
+      remoteVideo.addEventListener("emptied", showWaiting);
+
       // ---- UI hide only by tap on stage (not on controls/topbar/modal)
       let uiHidden = false;
       let pipDragging = false;
@@ -1128,6 +1150,7 @@
 
       function closePC(reason) {
         remoteVideo.srcObject = null;
+        showWaiting();
         remoteStream = new MediaStream();
 
         if (!pc) return;
@@ -1162,15 +1185,14 @@
 
         pc.ontrack = async (ev) => {
           remoteStream.addTrack(ev.track);
-
           remoteVideo.srcObject = remoteStream;
 
-          // скрываем ожидание при первом реальном треке
-          waiting.classList.add("waitingHidden");
-
-          try {
-            await remoteVideo.play();
-          } catch { }
+          // Прячем ожидание только когда пришёл video track
+          if (ev.track.kind === "video") {
+            // но финально скроется по событию playing/loadeddata
+            // (это просто подстраховка)
+            try { await remoteVideo.play(); } catch { }
+          }
         };
 
         pc.onicecandidate = (ev) => { if (ev.candidate) sendWS({ type: "ice", candidate: ev.candidate }); };
@@ -1210,7 +1232,7 @@
           return;
         }
         if (msg.type === "peer_left") {
-          waiting.classList.remove("waitingHidden");
+          showWaiting();
 
           if (peerLeftTimer) clearTimeout(peerLeftTimer);
           peerLeftTimer = setTimeout(() => {
